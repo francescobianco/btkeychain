@@ -1,0 +1,10 @@
+menu "BTAGE Edge"
+
+    config BTAGE_AP_PASSWORD
+        string "Management hotspot password"
+        default "btage-setup"
+        help
+            WPA2 password of the BTAGE-XXXX hotspot used to reach the local
+            management panel. Must be 8 to 63 characters.
+
+endmenu

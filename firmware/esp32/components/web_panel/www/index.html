@@ -1,0 +1,470 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BTAGE Edge</title>
+<script>
+// before the first paint: the theme chosen here, else the system's
+const theme = {
+  get() { try { return localStorage.getItem("btage-theme"); } catch (e) { return null; } },
+  current() { return this.get() || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"); },
+  apply() { document.documentElement.dataset.theme = this.current(); },
+  toggle() { const next = this.current() === "dark" ? "light" : "dark"; try { localStorage.setItem("btage-theme", next); } catch (e) {} this.apply(); },
+};
+theme.apply();
+</script>
+<style>
+:root {
+  --bg: #ffffff; --side: #fafafa; --hover: #f4f4f5; --sel: #eef2ff; --line: #ececee; --line2: #e2e2e6;
+  --text: #18181b; --muted: #71717a; --faint: #a1a1aa;
+  --accent: #5e6ad2; --ok: #22a06b; --warn: #d9a30a; --bad: #e5484d;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --on: #ececf0;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --bg: #111113; --side: #17171a; --hover: #212125; --sel: #23264a; --line: #26262b; --line2: #35353c;
+  --text: #ededf0; --muted: #a1a1aa; --faint: #74747e;
+  --accent: #8b94f2; --ok: #3dbb85; --warn: #e0b030; --bad: #f0626a;
+  --on: #2a2a30;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); overflow: hidden;
+  font: 13px/1.5 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+button, input { font: inherit; color: inherit; }
+input { background: var(--bg); color: var(--text); }
+.app { display: grid; grid-template-columns: 232px minmax(0, 1fr) auto; height: 100vh; }
+
+/* sidebar */
+aside { background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+.brand { display: flex; align-items: center; gap: 9px; padding: 14px 16px 10px; font-weight: 600; font-size: 14px; }
+.logo { width: 20px; height: 20px; border-radius: 6px; background: var(--accent); display: grid; place-items: center; color: #fff; }
+.self { padding: 0 16px 12px; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.group { padding: 14px 16px 4px; color: var(--faint); font-size: 11px; font-weight: 500; }
+.items { padding: 0 8px; }
+.item { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: none; border-radius: 6px;
+  padding: 5px 8px; text-align: left; color: var(--text); }
+button.item { cursor: pointer; }
+button.item:hover { background: var(--hover); }
+.item.on { background: var(--on); }
+.item .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item .count { color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); flex: none; }
+.dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+.foot { margin-top: auto; padding: 12px 16px; border-top: 1px solid var(--line); display: grid; gap: 6px; color: var(--muted); font-size: 12px; }
+.foot .row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.foot .row > :last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.foot .k { color: var(--faint); width: 56px; flex: none; }
+.link { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; text-align: left; text-decoration: none; }
+.link:hover { text-decoration: underline; }
+
+/* main */
+main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.bar { display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 20px; border-bottom: 1px solid var(--line); flex: none; }
+.bar h1 { margin: 0; font-size: 14px; font-weight: 600; }
+.bar .n { color: var(--faint); font-variant-numeric: tabular-nums; }
+.seg { display: inline-flex; border: 1px solid var(--line2); border-radius: 7px; padding: 2px; gap: 2px; }
+.seg button { border: 0; background: none; border-radius: 5px; padding: 3px 10px; cursor: pointer; color: var(--muted); }
+.seg button.on { background: var(--hover); color: var(--text); }
+.search { margin-left: auto; width: 260px; max-width: 40vw; border: 1px solid var(--line2); border-radius: 7px; padding: 6px 10px; outline: none; }
+.search:focus, .field input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px #5e6ad21f; }
+.list { overflow-y: auto; flex: 1; }
+.head, .dev { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(0, 1.6fr) 110px 90px 72px; gap: 16px; align-items: center; padding: 0 20px; }
+.head { position: sticky; top: 0; background: var(--bg); height: 34px; border-bottom: 1px solid var(--line); color: var(--faint); font-size: 12px; z-index: 1; }
+.dev { min-height: 46px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.dev:hover { background: var(--hover); }
+.dev.on { background: var(--sel); }
+.dev.stale { color: var(--faint); }
+.name { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.name .t { min-width: 0; }
+.name b { font-weight: 500; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.name b.unk { color: var(--faint); font-weight: 400; }
+.mono { font-family: var(--mono); font-size: 11.5px; color: var(--faint); }
+.ellip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.num { font-variant-numeric: tabular-nums; text-align: right; color: var(--muted); }
+.bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; margin-right: 8px; vertical-align: -1px; }
+.bars i { width: 3px; border-radius: 1px; background: var(--line2); }
+.bars i.f { background: var(--text); }
+.empty { padding: 80px 20px; text-align: center; color: var(--faint); }
+.av { width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; flex: none; font-size: 11px; font-weight: 600; color: #fff; }
+
+/* detail */
+.detail { width: 0; overflow: hidden; border-left: 1px solid transparent; transition: width .18s ease; }
+.detail.open { width: 380px; border-left-color: var(--line); }
+.detail .in { width: 380px; height: 100vh; overflow-y: auto; padding: 16px 20px 24px; }
+.detail header { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+.detail h2 { margin: 0; font-size: 15px; font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.detail h3 { margin: 22px 0 8px; font-size: 12px; font-weight: 500; color: var(--faint); display: flex; align-items: center; gap: 8px; }
+.detail h3 .spacer { flex: 1; }
+.x { border: 0; background: none; color: var(--faint); cursor: pointer; font-size: 18px; line-height: 1; padding: 4px; border-radius: 5px; }
+.x:hover { background: var(--hover); color: var(--text); }
+.props { display: grid; grid-template-columns: 110px 1fr; gap: 7px 12px; margin: 0; }
+.props dt { color: var(--faint); } .props dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.rowlist > * { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; }
+.rowlist button { cursor: pointer; border-radius: 6px; }
+.rowlist button:hover { background: var(--hover); }
+.rowlist .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rowlist .hint { color: var(--faint); font-size: 12px; white-space: nowrap; }
+.field { display: block; margin-bottom: 10px; color: var(--faint); font-size: 12px; }
+.field input { display: block; width: 100%; margin-top: 5px; border: 1px solid var(--line2); border-radius: 7px; padding: 6px 10px; outline: none; }
+.btn { border: 0; border-radius: 7px; padding: 6px 12px; background: var(--accent); color: #fff; cursor: pointer; }
+.btn:disabled { opacity: .55; cursor: default; }
+.btn.ghost { background: none; color: var(--text); border: 1px solid var(--line2); }
+.btn.danger { background: none; color: var(--bad); border: 1px solid var(--line2); }
+.btn.sm { padding: 3px 9px; font-size: 12px; }
+.note { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
+.note.ok { color: var(--ok); } .note.bad { color: var(--bad); }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.pill { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+
+@media (max-width: 900px) {
+  .head, .dev { grid-template-columns: minmax(0, 1fr) 100px 60px; }
+  .head > :nth-child(2), .dev > :nth-child(2), .head > :nth-child(4), .dev > :nth-child(4) { display: none; }
+}
+@media (max-width: 680px) {
+  body { overflow: auto; }
+  .app { grid-template-columns: 1fr; height: auto; }
+  aside { border-right: 0; border-bottom: 1px solid var(--line); }
+  .items { display: flex; flex-wrap: wrap; gap: 2px; } .item { width: auto; }
+  .foot { display: none; }
+  .bar { flex-wrap: wrap; height: auto; padding: 10px 16px; } .search { width: 100%; max-width: none; margin: 0; }
+  .head, .dev { padding: 0 16px; }
+  .list { overflow: visible; }
+  .detail.open { position: fixed; inset: 0; width: auto; background: var(--bg); z-index: 5; }
+  .detail .in { width: auto; }
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <div class="brand"><span class="logo"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/></svg></span>BTAGE Edge</div>
+    <div class="self" id="self">Connessione…</div>
+    <div class="group">Stato</div>
+    <div class="items" id="state"></div>
+    <div class="group">Gestione</div>
+    <div class="items" id="nav"></div>
+    <div class="foot" id="foot"></div>
+  </aside>
+
+  <main>
+    <div class="bar">
+      <h1>Dispositivi <span class="n" id="count"></span></h1>
+      <div class="seg" id="seg">
+        <button data-f="all" class="on">Tutti</button>
+        <button data-f="named">Con nome</button>
+        <button data-f="near">Vicini</button>
+      </div>
+      <input class="search" id="q" type="search" placeholder="Cerca nome, indirizzo, produttore…">
+    </div>
+    <div class="list">
+      <div class="head"><span>Dispositivo</span><span>Tipo</span><span>Segnale</span><span class="num">Avvistamenti</span><span class="num">Visto</span></div>
+      <div id="devices"></div>
+    </div>
+  </main>
+
+  <div class="detail" id="detail"><div class="in" id="detail-in"></div></div>
+</div>
+
+<script>
+const MAKERS = {0x004C:"Apple",0x0006:"Microsoft",0x0075:"Samsung",0x00E0:"Google",0x0087:"Garmin",
+  0x0157:"Huami",0x038F:"Xiaomi",0x0059:"Nordic",0x02E5:"Espressif",0x0171:"Amazon",0x0057:"Harman",
+  0x00C7:"Tile",0x0224:"Fitbit",0x009E:"Bose",0x01DA:"Logitech",0x000F:"Broadcom",0x0131:"Cypress",
+  0x00D2:"Dialog",0x0310:"SGL Italia",0x027D:"Huawei",0x0499:"Ruuvi",0x0822:"Adafruit",0x0046:"MediaTek",
+  0x005D:"Realtek",0x0117:"Wuxi Vimicro",0x0A12:"Cambridge Silicon Radio",0x0002:"Intel",0x001D:"Qualcomm"};
+const STA = {connected: ["Connessa", "ok"], connecting: ["In connessione", "warn"],
+  no_known_network: ["Nessuna rete nota", "bad"], idle: ["Non configurata", ""]};
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const ui = {st: null, devices: [], filter: "all", sel: null, panel: null, online: false};
+
+async function api(path, body) {
+  const opts = body === undefined ? {} :
+    {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)};
+  const r = await fetch(path, opts);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+
+function ago(s) {
+  if (s == null) return "–";
+  if (s < 5) return "ora";
+  if (s < 60) return Math.round(s) + " s";
+  if (s < 3600) return Math.round(s / 60) + " min";
+  return Math.round(s / 3600) + " h";
+}
+function uptime(s) {
+  const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  return d ? `${d} g ${h} h` : h ? `${h} h ${m} min` : `${m} min ${s % 60} s`;
+}
+const maker = d => d.company_id == null ? "" : MAKERS[d.company_id] || "0x" + d.company_id.toString(16).padStart(4, "0");
+const ADDR = {public: "Pubblico", random: "Casuale", "public-id": "Pubblico (id)", "random-id": "Casuale (id)"};
+const kind = d => [ADDR[d.address_type] || d.address_type, maker(d)].filter(Boolean).join(" · ");
+function avatar(d) {
+  let h = 0;
+  for (const c of d.address) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const t = d.name || maker(d) || "?";
+  return `<span class="av" style="background:hsl(${h % 360} 55% 62%)">${esc(t.trim().slice(0, 1).toUpperCase())}</span>`;
+}
+function bars(rssi) {
+  if (rssi == null) return '<span class="mono">–</span>';
+  const n = rssi > -60 ? 4 : rssi > -70 ? 3 : rssi > -80 ? 2 : 1;
+  return `<span class="bars">${[4, 7, 10, 12].map((h, i) => `<i class="${i < n ? "f" : ""}" style="height:${h}px"></i>`).join("")}</span><span class="mono">${rssi}</span>`;
+}
+const url = host => host ? `<a class="link" href="http://${esc(host)}/">${esc(host)}</a>` : '<span style="color:var(--faint)">–</span>';
+
+/* ---- sidebar ---- */
+
+function renderSide() {
+  const st = ui.st;
+  if (!st) {
+    $("self").textContent = ui.online ? "Connessione…" : "Portachiavi non raggiungibile, riprovo…";
+    return;
+  }
+  $("self").textContent = st.edge.id;
+  const [staLabel, staCls] = STA[st.sta.state] || [st.sta.state, ""];
+  $("state").innerHTML = [
+    ["ok", "Hotspot", st.ap.ssid, `${st.ap.clients} client`],
+    [staCls, "Internet", st.sta.ssid || staLabel, st.sta.rssi != null ? st.sta.rssi + " dBm" : ""],
+    [st.ble.scanning ? "ok" : "warn", "Bluetooth", st.ble.scanning ? "Scansione" : "Ferma", ui.devices.length],
+  ].map(([cls, label, value, count]) => `<div class="item" title="${esc(label)}"><span class="dot ${cls}"></span>
+    <span class="label">${esc(label)} <span style="color:var(--muted)">· ${esc(value)}</span></span><span class="count">${esc(count)}</span></div>`).join("");
+  $("nav").innerHTML = [
+    ["devices", "Dispositivi", ui.devices.length],
+    ["wifi", "Reti Wi-Fi", ""],
+    ["system", "Sistema", ""],
+  ].map(([id, label, count]) => `<button class="item${(ui.panel || "devices") === id ? " on" : ""}" data-nav="${id}">
+    <span class="label">${label}</span><span class="count">${count}</span></button>`).join("");
+  $("foot").innerHTML = `
+    <div class="row"><span class="k">Hotspot</span>${url(st.ap.ip)}</div>
+    <div class="row"><span class="k">LAN</span>${url(st.sta.ip)}</div>
+    <div class="row"><span class="k">Nome</span>${url(st.ap.hostname)}</div>
+    <div class="row"><button class="link" id="theme">Tema ${theme.current() === "dark" ? "chiaro" : "scuro"}</button></div>`;
+}
+
+/* ---- device list ---- */
+
+function visible() {
+  const q = $("q").value.trim().toLowerCase();
+  return ui.devices.filter(d => {
+    if (ui.filter === "named" && !d.name) return false;
+    if (ui.filter === "near" && d.rssi < -70) return false;
+    return !q || [d.name, d.address, kind(d)].join(" ").toLowerCase().includes(q);
+  }).sort((a, b) => !!b.name - !!a.name || b.rssi - a.rssi);
+}
+
+function renderList() {
+  const rows = visible();
+  $("count").textContent = rows.length;
+  if (!rows.length) {
+    $("devices").innerHTML = `<div class="empty">${ui.devices.length ? "Nessun dispositivo corrisponde." : "Nessun dispositivo rilevato per ora."}</div>`;
+    return;
+  }
+  $("devices").innerHTML = rows.map(d => `<div class="dev${d.last_seen_s > 30 ? " stale" : ""}${ui.sel === d.address ? " on" : ""}" data-dev="${esc(d.address)}">
+      <div class="name">${avatar(d)}<div class="t"><b class="${d.name ? "" : "unk"}">${esc(d.name || "Senza nome")}</b><span class="mono">${esc(d.address)}</span></div></div>
+      <div class="ellip">${esc(kind(d))}</div>
+      <div>${bars(d.rssi)}</div>
+      <div class="num">${d.seen_count}</div>
+      <div class="num">${ago(d.last_seen_s)}</div>
+    </div>`).join("");
+}
+
+/* ---- detail panels ---- */
+
+const close = () => `<button class="x" data-close title="Chiudi">×</button>`;
+
+function renderDevice(inner) {
+  const d = ui.devices.find(x => x.address === ui.sel);
+  if (!d) { inner.innerHTML = `<header><h2>Dispositivo</h2>${close()}</header><p class="note">Non più in tabella.</p>`; return; }
+  inner.innerHTML = `<header>${avatar(d)}<h2>${esc(d.name || "Senza nome")}</h2>${close()}</header>
+    <dl class="props">
+      <dt>Indirizzo</dt><dd class="mono" style="color:var(--text)">${esc(d.address)}</dd>
+      <dt>Tipo indirizzo</dt><dd>${esc(ADDR[d.address_type] || d.address_type)}</dd>
+      <dt>Produttore</dt><dd>${esc(maker(d) || "–")}${d.company_id != null ? ` <span class="mono">0x${d.company_id.toString(16).padStart(4, "0")}</span>` : ""}</dd>
+      <dt>Segnale</dt><dd>${bars(d.rssi)} dBm</dd>
+      <dt>Avvistamenti</dt><dd>${d.seen_count}</dd>
+      <dt>Primo</dt><dd>${ago(d.first_seen_s)} fa</dd>
+      <dt>Ultimo</dt><dd>${d.last_seen_s < 5 ? "ora" : ago(d.last_seen_s) + " fa"}</dd>
+    </dl>
+    <p class="note">Gli indirizzi casuali possono cambiare nel tempo: lo stesso dispositivo può comparire con più righe.</p>`;
+}
+
+function wifiStatusHtml(st) {
+  const [label, cls] = STA[st.sta.state] || [st.sta.state, ""];
+  return `<dl class="props">
+    <dt>Stato</dt><dd><span class="pill"><span class="dot ${cls}"></span>${esc(label)}</span></dd>
+    <dt>Rete</dt><dd>${esc(st.sta.ssid || "–")}</dd>
+    <dt>Indirizzo LAN</dt><dd>${url(st.sta.ip)}</dd>
+    <dt>Segnale</dt><dd>${st.sta.rssi != null ? bars(st.sta.rssi) + " dBm" : "–"}</dd>
+    <dt>Nome in rete</dt><dd>${url(st.ap.hostname)}</dd>
+  </dl>`;
+}
+
+function renderWifi(inner) {
+  // Built once per opening: the 3 s refresh only touches #w-status and #w-saved,
+  // so it never wipes what is being typed.
+  inner.innerHTML = `<header><h2>Reti Wi-Fi</h2>${close()}</header>
+    <div id="w-status"></div>
+    <p class="note">Quando è connesso, il pannello risponde anche all'indirizzo LAN e al nome in rete. L'hotspot resta sempre attivo.</p>
+    <h3>Reti salvate</h3>
+    <div class="rowlist" id="w-saved"></div>
+    <h3>Reti vicine <span class="spacer"></span><button class="btn ghost sm" id="w-scan">Cerca</button></h3>
+    <div class="rowlist" id="w-found"><div class="hint">Premi «Cerca» per vedere le reti intorno.</div></div>
+    <h3>Aggiungi rete</h3>
+    <form id="w-add" autocomplete="off">
+      <label class="field">Nome della rete (SSID)<input id="w-ssid" maxlength="32" required></label>
+      <label class="field">Password<input id="w-pass" type="password" maxlength="64" placeholder="Vuota se la rete è aperta"></label>
+      <button class="btn" type="submit">Salva e connetti</button>
+      <p class="note" id="w-msg"></p>
+    </form>`;
+  if (ui.st) $("w-status").innerHTML = wifiStatusHtml(ui.st);
+  refreshSaved();
+}
+
+async function refreshSaved() {
+  const box = $("w-saved");
+  if (!box) return;
+  try {
+    const {networks} = await api("/api/wifi/networks");
+    if (!$("w-saved")) return;
+    box.innerHTML = networks.length ? networks.map(s => `<div><span class="label">${esc(s)}</span>
+      ${ui.st && ui.st.sta.ssid === s && ui.st.sta.state === "connected" ? '<span class="hint" style="color:var(--ok)">connessa</span>' : ""}
+      <button class="btn danger sm" data-forget="${esc(s)}">Rimuovi</button></div>`).join("")
+      : `<div class="hint">Nessuna rete salvata.</div>`;
+  } catch (e) {}
+}
+
+function systemPropsHtml(st) {
+  const e = st.edge;
+  return `<dl class="props">
+    <dt>Edge ID</dt><dd class="mono" style="color:var(--text)">${esc(e.id)}</dd>
+    <dt>Firmware</dt><dd>${esc(e.firmware)}</dd>
+    <dt>Acceso da</dt><dd>${uptime(e.uptime_s)}</dd>
+    <dt>Memoria libera</dt><dd>${Math.round(e.free_heap / 1024)} KB <span style="color:var(--faint)">· minimo ${Math.round(e.min_free_heap / 1024)} KB</span></dd>
+    <dt>Hotspot</dt><dd>${esc(st.ap.ssid)} · ${st.ap.clients} client</dd>
+  </dl>`;
+}
+
+function renderSystem(inner) {
+  inner.innerHTML = `<header><h2>Sistema</h2>${close()}</header>
+    <div id="s-props"></div>
+    <h3>Bluetooth</h3>
+    <div class="actions"><button class="btn ghost" id="s-clear">Svuota tabella dispositivi</button></div>
+    <h3>Riavvio</h3>
+    <button class="btn danger" id="s-reboot">Riavvia il portachiavi</button>
+    <p class="note" id="s-msg"></p>`;
+  if (ui.st) $("s-props").innerHTML = systemPropsHtml(ui.st);
+}
+
+function openPanel(panel, sel) {
+  ui.panel = panel; ui.sel = sel ?? null;
+  const box = $("detail"), inner = $("detail-in");
+  box.classList.toggle("open", !!panel && panel !== "devices");
+  if (panel === "device") renderDevice(inner);
+  else if (panel === "wifi") renderWifi(inner);
+  else if (panel === "system") renderSystem(inner);
+  else inner.innerHTML = "";
+  renderSide(); renderList();
+}
+
+/* ---- refresh ---- */
+
+async function refresh() {
+  try {
+    const [st, dv] = await Promise.all([api("/api/status"), api("/api/devices")]);
+    ui.st = st; ui.devices = dv.devices; ui.online = true;
+  } catch (e) {
+    ui.st = null; ui.online = false;
+  }
+  renderSide(); renderList();
+  if (!ui.st) return;
+  if (ui.panel === "device") renderDevice($("detail-in"));
+  if (ui.panel === "wifi" && $("w-status")) $("w-status").innerHTML = wifiStatusHtml(ui.st);
+  if (ui.panel === "system" && $("s-props")) $("s-props").innerHTML = systemPropsHtml(ui.st);
+}
+
+/* ---- events ---- */
+
+document.addEventListener("click", async ev => {
+  const t = ev.target.closest("button, [data-dev]");
+  if (!t) return;
+  if (t.dataset.dev) return openPanel(ui.sel === t.dataset.dev && ui.panel === "device" ? null : "device", t.dataset.dev);
+  if (t.dataset.nav) return openPanel(t.dataset.nav === ui.panel ? null : t.dataset.nav);
+  if (t.hasAttribute("data-close")) return openPanel(null);
+  if (t.dataset.f) {
+    ui.filter = t.dataset.f;
+    document.querySelectorAll("#seg button").forEach(b => b.classList.toggle("on", b === t));
+    return renderList();
+  }
+  if (t.id === "theme") { theme.toggle(); return renderSide(); }
+
+  if (t.dataset.forget) {
+    if (t.dataset.armed !== "1") {
+      t.dataset.armed = "1"; t.textContent = "Conferma";
+      setTimeout(() => { if (t.isConnected) { t.dataset.armed = ""; t.textContent = "Rimuovi"; } }, 3000);
+      return;
+    }
+    t.disabled = true;
+    try { await api("/api/wifi/networks/delete", {ssid: t.dataset.forget}); } catch (e) {}
+    return refreshSaved();
+  }
+  if (t.id === "w-scan") {
+    t.disabled = true; t.textContent = "Ricerca…";
+    const box = $("w-found");
+    try {
+      const {networks} = await api("/api/wifi/scan");
+      networks.sort((a, b) => b.rssi - a.rssi);
+      box.innerHTML = networks.length ? networks.map(n => `<button data-pick="${esc(n.ssid)}">
+        <span class="label">${esc(n.ssid)}</span>
+        <span class="hint">${n.known ? "salvata · " : ""}${n.secure ? "protetta · " : "aperta · "}canale ${n.channel}</span>${bars(n.rssi)}</button>`).join("")
+        : `<div class="hint">Nessuna rete trovata.</div>`;
+    } catch (e) {
+      box.innerHTML = `<div class="hint" style="color:var(--bad)">Ricerca fallita: ${esc(e.message)}</div>`;
+    }
+    t.disabled = false; t.textContent = "Cerca";
+    return;
+  }
+  if (t.dataset.pick != null) { $("w-ssid").value = t.dataset.pick; $("w-pass").focus(); return; }
+  if (t.id === "s-clear") { try { await api("/api/devices/clear", {}); } catch (e) {} return refresh(); }
+  if (t.id === "s-reboot") {
+    if (t.dataset.armed !== "1") {
+      t.dataset.armed = "1"; t.textContent = "Conferma riavvio";
+      setTimeout(() => { if (t.isConnected) { t.dataset.armed = ""; t.textContent = "Riavvia il portachiavi"; } }, 3000);
+      return;
+    }
+    t.disabled = true;
+    try { await api("/api/reboot", {}); $("s-msg").textContent = "Riavvio in corso, il pannello torna tra qualche secondo…"; }
+    catch (e) { $("s-msg").textContent = e.message; t.disabled = false; }
+  }
+});
+
+document.addEventListener("submit", async ev => {
+  if (ev.target.id !== "w-add") return;
+  ev.preventDefault();
+  const msg = $("w-msg");
+  msg.className = "note"; msg.textContent = "Salvataggio…";
+  try {
+    await api("/api/wifi/networks", {ssid: $("w-ssid").value, password: $("w-pass").value});
+    msg.className = "note ok";
+    msg.textContent = "Salvata. Il portachiavi si sta connettendo: il pannello può interrompersi per qualche secondo.";
+    $("w-pass").value = "";
+    refreshSaved();
+  } catch (e) {
+    msg.className = "note bad"; msg.textContent = e.message;
+  }
+});
+
+$("q").addEventListener("input", renderList);
+addEventListener("keydown", e => { if (e.key === "Escape" && ui.panel) openPanel(null); });
+
+refresh();
+setInterval(refresh, 3000);
+setInterval(() => { if (ui.panel === "wifi") refreshSaved(); }, 15000);
+</script>
+</body>
+</html>

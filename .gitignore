@@ -1,31 +1,20 @@
-/vendor/
-node_modules/
-npm-debug.log
-yarn-error.log
+# ESP-IDF
+build/
+sdkconfig
+sdkconfig.old
+managed_components/
 
-# Laravel 4 specific
-bootstrap/compiled.php
-app/storage/
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
 
-# Laravel 5 & Lumen specific
-public/storage
-public/hot
-
-# Laravel 5 & Lumen specific with changed public path
-public_html/storage
-public_html/hot
-
-storage/*.key
+# Local secrets and config
 .env
-Homestead.yaml
-Homestead.json
-/.vagrant
-.phpunit.result.cache
-/.phpunit.cache
+*.local.*
+secrets.h
 
-/public/build
-/storage/pail
-.env.backup
-.env.production
-.phpactor.json
-auth.json
+# Editors
+.vscode/
+.idea/
