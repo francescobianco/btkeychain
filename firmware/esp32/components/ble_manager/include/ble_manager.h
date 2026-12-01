@@ -41,12 +41,17 @@ void ble_manager_clear_devices(void);
 
 #define BLE_MANAGER_MAX_PACKETS 8
 #define BLE_MANAGER_MAX_PACKET_LEN 20 /* default ATT MTU 23 - 3 */
+#define BLE_MANAGER_MAX_READ_LEN 22   /* single ATT read with default MTU */
 
 typedef struct {
     const char *address;             /* "AA:BB:CC:DD:EE:FF" */
     const char *address_type;        /* "public" (default) or "random" */
     const char *service_uuid;        /* "cc00" or full 128-bit form */
     const char *characteristic_uuid; /* "cc06" or full 128-bit form */
+} ble_target_t;
+
+typedef struct {
+    ble_target_t target;
     const uint8_t *packets[BLE_MANAGER_MAX_PACKETS];
     size_t lengths[BLE_MANAGER_MAX_PACKETS];
     size_t count;
@@ -54,12 +59,20 @@ typedef struct {
 } ble_write_request_t;
 
 typedef struct {
+    uint8_t value[BLE_MANAGER_MAX_READ_LEN];
+    size_t length;
+} ble_read_result_t;
+
+typedef struct {
     const char *error;   /* NULL on success, else a short reason */
     int code;            /* NimBLE / ATT status of the failing step */
-    size_t written;      /* packets written */
+    size_t written;      /* packets written (write only) */
     uint32_t connect_ms; /* time to establish the link */
     uint32_t total_ms;
-} ble_write_result_t;
+} ble_op_result_t;
 
 /* Connect, find the characteristic, write each packet in order, disconnect. */
-esp_err_t ble_manager_write(const ble_write_request_t *req, ble_write_result_t *res);
+esp_err_t ble_manager_write(const ble_write_request_t *req, ble_op_result_t *res);
+
+/* Connect, find the characteristic, read its value, disconnect. */
+esp_err_t ble_manager_read(const ble_target_t *target, ble_read_result_t *out, ble_op_result_t *res);

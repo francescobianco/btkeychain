@@ -377,6 +377,22 @@ static int on_write(uint16_t conn, const struct ble_gatt_error *err, struct ble_
     return 0;
 }
 
+static int on_read(uint16_t conn, const struct ble_gatt_error *err, struct ble_gatt_attr *attr, void *arg)
+{
+    ble_read_result_t *out = arg;
+    s_op.status = err->status;
+    if (err->status == 0 && attr) {
+        uint16_t len = OS_MBUF_PKTLEN(attr->om);
+        if (len > sizeof(out->value)) {
+            len = sizeof(out->value);
+        }
+        ble_hs_mbuf_to_flat(attr->om, out->value, len, &len);
+        out->length = len;
+    }
+    xSemaphoreGive(s_op_done);
+    return 0;
+}
+
 /* Wait for the pending callback; returns its status or BLE_HS_ETIMEOUT. */
 static int wait_op(uint32_t timeout_ms)
 {
@@ -386,28 +402,23 @@ static int wait_op(uint32_t timeout_ms)
     return s_op.status;
 }
 
-esp_err_t ble_manager_write(const ble_write_request_t *req, ble_write_result_t *res)
+/* What to do once the characteristic value handle is known. Returns 0 or a
+ * NimBLE status, setting res->error on failure. */
+typedef int (*gatt_action_fn)(uint16_t conn, uint16_t val_handle, void *ctx, ble_op_result_t *res);
+
+/* Connect, discover the characteristic, run action, disconnect. Pauses the
+ * scan for the duration and serialises operations. */
+static esp_err_t gatt_session(const ble_target_t *t, gatt_action_fn action, void *ctx, ble_op_result_t *res)
 {
-    memset(res, 0, sizeof(*res));
     ble_addr_t peer;
     ble_uuid_any_t svc_uuid, chr_uuid;
-    if (!parse_addr(req->address, req->address_type, &peer)) {
+    if (!parse_addr(t->address, t->address_type, &peer)) {
         res->error = "invalid address or address_type";
         return ESP_ERR_INVALID_ARG;
     }
-    if (!parse_uuid(req->service_uuid, &svc_uuid) || !parse_uuid(req->characteristic_uuid, &chr_uuid)) {
+    if (!parse_uuid(t->service_uuid, &svc_uuid) || !parse_uuid(t->characteristic_uuid, &chr_uuid)) {
         res->error = "invalid service_uuid or characteristic_uuid";
         return ESP_ERR_INVALID_ARG;
-    }
-    if (req->count == 0 || req->count > BLE_MANAGER_MAX_PACKETS) {
-        res->error = "1 to 8 packets required";
-        return ESP_ERR_INVALID_ARG;
-    }
-    for (size_t i = 0; i < req->count; i++) {
-        if (req->lengths[i] == 0 || req->lengths[i] > BLE_MANAGER_MAX_PACKET_LEN) {
-            res->error = "each packet must be 1 to 20 bytes";
-            return ESP_ERR_INVALID_ARG;
-        }
     }
     if (xSemaphoreTake(s_op_lock, pdMS_TO_TICKS(CONNECT_TIMEOUT_MS + 10000)) != pdTRUE) {
         res->error = "busy: another operation is running";
@@ -426,7 +437,7 @@ esp_err_t ble_manager_write(const ble_write_request_t *req, ble_write_result_t *
     ble_gap_disc_cancel();
     s_scanning = false;
 
-    ESP_LOGI(TAG, "connecting to %s", req->address);
+    ESP_LOGI(TAG, "connecting to %s", t->address);
     rc = ble_gap_connect(s_own_addr_type, &peer, CONNECT_TIMEOUT_MS, NULL, conn_event, NULL);
     if (rc == 0) {
         rc = wait_op(CONNECT_TIMEOUT_MS + 2000);
@@ -440,7 +451,6 @@ esp_err_t ble_manager_write(const ble_write_request_t *req, ble_write_result_t *
         goto out;
     }
     res->connect_ms = now_ms() - t0;
-    ESP_LOGI(TAG, "connected in %lu ms", (unsigned long)res->connect_ms);
 
     s_op.found = false;
     rc = ble_gattc_disc_svc_by_uuid(s_op.conn, &svc_uuid.u, on_svc, NULL);
@@ -464,22 +474,10 @@ esp_err_t ble_manager_write(const ble_write_request_t *req, ble_write_result_t *
         goto disconnect;
     }
 
-    for (size_t i = 0; i < req->count; i++) {
-        if (req->with_response) {
-            rc = ble_gattc_write_flat(s_op.conn, s_op.val_handle, req->packets[i], req->lengths[i],
-                                      on_write, NULL);
-            if (rc == 0) {
-                rc = wait_op(GATT_TIMEOUT_MS);
-            }
-        } else {
-            rc = ble_gattc_write_no_rsp_flat(s_op.conn, s_op.val_handle, req->packets[i], req->lengths[i]);
-        }
-        if (rc != 0) {
-            res->error = "write failed";
-            res->code = rc;
-            goto disconnect;
-        }
-        res->written++;
+    rc = action(s_op.conn, s_op.val_handle, ctx, res);
+    if (rc != 0) {
+        res->code = rc;
+        goto disconnect;
     }
     ret = ESP_OK;
 
@@ -491,13 +489,71 @@ disconnect:
 out:
     res->total_ms = now_ms() - t0;
     if (ret == ESP_OK) {
-        ESP_LOGI(TAG, "wrote %u packet(s) to %s in %lu ms", (unsigned)res->written, req->address,
+        ESP_LOGI(TAG, "%s %s/%s ok in %lu ms", t->address, t->service_uuid, t->characteristic_uuid,
                  (unsigned long)res->total_ms);
     } else {
-        ESP_LOGW(TAG, "write to %s failed: %s (rc=%d)", req->address, res->error, res->code);
+        ESP_LOGW(TAG, "%s %s/%s failed: %s (rc=%d)", t->address, t->service_uuid,
+                 t->characteristic_uuid, res->error, res->code);
     }
     s_scan_paused = false;
     start_scan();
     xSemaphoreGive(s_op_lock);
     return ret;
+}
+
+static int write_action(uint16_t conn, uint16_t val_handle, void *ctx, ble_op_result_t *res)
+{
+    const ble_write_request_t *req = ctx;
+    for (size_t i = 0; i < req->count; i++) {
+        int rc;
+        if (req->with_response) {
+            rc = ble_gattc_write_flat(conn, val_handle, req->packets[i], req->lengths[i], on_write, NULL);
+            if (rc == 0) {
+                rc = wait_op(GATT_TIMEOUT_MS);
+            }
+        } else {
+            rc = ble_gattc_write_no_rsp_flat(conn, val_handle, req->packets[i], req->lengths[i]);
+        }
+        if (rc != 0) {
+            res->error = "write failed";
+            return rc;
+        }
+        res->written++;
+    }
+    return 0;
+}
+
+esp_err_t ble_manager_write(const ble_write_request_t *req, ble_op_result_t *res)
+{
+    memset(res, 0, sizeof(*res));
+    if (req->count == 0 || req->count > BLE_MANAGER_MAX_PACKETS) {
+        res->error = "1 to 8 packets required";
+        return ESP_ERR_INVALID_ARG;
+    }
+    for (size_t i = 0; i < req->count; i++) {
+        if (req->lengths[i] == 0 || req->lengths[i] > BLE_MANAGER_MAX_PACKET_LEN) {
+            res->error = "each packet must be 1 to 20 bytes";
+            return ESP_ERR_INVALID_ARG;
+        }
+    }
+    return gatt_session(&req->target, write_action, (void *)req, res);
+}
+
+static int read_action(uint16_t conn, uint16_t val_handle, void *ctx, ble_op_result_t *res)
+{
+    int rc = ble_gattc_read(conn, val_handle, on_read, ctx);
+    if (rc == 0) {
+        rc = wait_op(GATT_TIMEOUT_MS);
+    }
+    if (rc != 0) {
+        res->error = "read failed";
+    }
+    return rc;
+}
+
+esp_err_t ble_manager_read(const ble_target_t *target, ble_read_result_t *out, ble_op_result_t *res)
+{
+    memset(res, 0, sizeof(*res));
+    memset(out, 0, sizeof(*out));
+    return gatt_session(target, read_action, out, res);
 }

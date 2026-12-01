@@ -262,6 +262,39 @@ static int hex_decode(const char *hex, uint8_t *out, size_t max)
     return (int)n;
 }
 
+/* Address and GATT path shared by the BLE endpoints. Strings point into body. */
+static void parse_target(const cJSON *body, ble_target_t *t)
+{
+    const cJSON *j;
+    j = cJSON_GetObjectItem(body, "address");
+    t->address = cJSON_IsString(j) ? j->valuestring : NULL;
+    j = cJSON_GetObjectItem(body, "address_type");
+    t->address_type = cJSON_IsString(j) ? j->valuestring : "public";
+    j = cJSON_GetObjectItem(body, "service_uuid");
+    t->service_uuid = cJSON_IsString(j) ? j->valuestring : NULL;
+    j = cJSON_GetObjectItem(body, "characteristic_uuid");
+    t->characteristic_uuid = cJSON_IsString(j) ? j->valuestring : NULL;
+}
+
+/* Common part of a BLE operation response; sets the HTTP status. */
+static cJSON *op_result_json(httpd_req_t *req, esp_err_t err, const ble_op_result_t *r)
+{
+    cJSON *root = cJSON_CreateObject();
+    cJSON_AddBoolToObject(root, "ok", err == ESP_OK);
+    if (r->error) {
+        cJSON_AddStringToObject(root, "error", r->error);
+        cJSON_AddNumberToObject(root, "code", r->code);
+    }
+    cJSON_AddNumberToObject(root, "connect_ms", r->connect_ms);
+    cJSON_AddNumberToObject(root, "total_ms", r->total_ms);
+    if (err == ESP_ERR_INVALID_ARG) {
+        httpd_resp_set_status(req, "400 Bad Request");
+    } else if (err != ESP_OK) {
+        httpd_resp_set_status(req, "502 Bad Gateway");
+    }
+    return root;
+}
+
 /* POST /api/ble/write
  * {"address": "BA:03:5C:0B:21:E1", "address_type": "public",
  *  "service_uuid": "cc00", "characteristic_uuid": "cc06",
@@ -277,14 +310,7 @@ static esp_err_t ble_write_post(httpd_req_t *req)
     ble_write_request_t w = {0};
     const cJSON *j;
 
-    j = cJSON_GetObjectItem(body, "address");
-    w.address = cJSON_IsString(j) ? j->valuestring : NULL;
-    j = cJSON_GetObjectItem(body, "address_type");
-    w.address_type = cJSON_IsString(j) ? j->valuestring : "public";
-    j = cJSON_GetObjectItem(body, "service_uuid");
-    w.service_uuid = cJSON_IsString(j) ? j->valuestring : NULL;
-    j = cJSON_GetObjectItem(body, "characteristic_uuid");
-    w.characteristic_uuid = cJSON_IsString(j) ? j->valuestring : NULL;
+    parse_target(body, &w.target);
     j = cJSON_GetObjectItem(body, "response");
     w.with_response = !cJSON_IsFalse(j);
 
@@ -323,23 +349,39 @@ static esp_err_t ble_write_post(httpd_req_t *req)
         return send_error(req, "400 Bad Request", bad);
     }
 
-    ble_write_result_t r;
+    ble_op_result_t r;
     esp_err_t err = ble_manager_write(&w, &r);
     cJSON_Delete(body);
 
-    cJSON *root = cJSON_CreateObject();
-    cJSON_AddBoolToObject(root, "ok", err == ESP_OK);
-    if (r.error) {
-        cJSON_AddStringToObject(root, "error", r.error);
-        cJSON_AddNumberToObject(root, "code", r.code);
-    }
+    cJSON *root = op_result_json(req, err, &r);
     cJSON_AddNumberToObject(root, "written", r.written);
-    cJSON_AddNumberToObject(root, "connect_ms", r.connect_ms);
-    cJSON_AddNumberToObject(root, "total_ms", r.total_ms);
-    if (err == ESP_ERR_INVALID_ARG) {
-        httpd_resp_set_status(req, "400 Bad Request");
-    } else if (err != ESP_OK) {
-        httpd_resp_set_status(req, "502 Bad Gateway");
+    return send_json(req, root);
+}
+
+/* POST /api/ble/read
+ * {"address": "...", "address_type": "public", "service_uuid": "cc00",
+ *  "characteristic_uuid": "cc03"}  ->  {"ok": true, "value": "<hex>"} */
+static esp_err_t ble_read_post(httpd_req_t *req)
+{
+    cJSON *body = read_json_body(req);
+    if (!body) {
+        return ESP_OK;
+    }
+    ble_target_t t;
+    parse_target(body, &t);
+    ble_read_result_t out;
+    ble_op_result_t r;
+    esp_err_t err = ble_manager_read(&t, &out, &r);
+    cJSON_Delete(body); /* t points into body: done with it */
+
+    cJSON *root = op_result_json(req, err, &r);
+    if (err == ESP_OK) {
+        char hex[BLE_MANAGER_MAX_READ_LEN * 2 + 1];
+        for (size_t i = 0; i < out.length; i++) {
+            sprintf(&hex[i * 2], "%02x", out.value[i]);
+        }
+        hex[out.length * 2] = '\0';
+        cJSON_AddStringToObject(root, "value", hex);
     }
     return send_json(req, root);
 }
@@ -386,6 +428,7 @@ esp_err_t web_panel_start(const char *edge_id, const char *fw_version)
         { .uri = "/api/wifi/networks",        .method = HTTP_POST, .handler = wifi_networks_post },
         { .uri = "/api/wifi/networks/delete", .method = HTTP_POST, .handler = wifi_networks_delete_post },
         { .uri = "/api/ble/write",            .method = HTTP_POST, .handler = ble_write_post },
+        { .uri = "/api/ble/read",             .method = HTTP_POST, .handler = ble_read_post },
         { .uri = "/api/reboot",               .method = HTTP_POST, .handler = reboot_post },
     };
     for (size_t i = 0; i < sizeof(routes) / sizeof(routes[0]); i++) {
